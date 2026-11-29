@@ -58,6 +58,16 @@ and logs one line. It files an issue labelled `metrics` and opens the pull reque
 it. Nothing is opened while an earlier `metrics` issue is open, when a repo could not be read,
 or when the table has not changed. `make metrics` alone prints the table.
 
+## Pull requests written by hand
+
+A pull request opened with the owner's login can't be approved by the owner, so a second App,
+`yasabbasi-maintainer`, opens them. Start `uv run python scripts/maintainer.py --client-id <id>`
+from this checkout; it reads the key titled `maintainer key` (`--key-title` changes it) once
+and writes no token anywhere. Ctrl-C stops it. To ask, push nothing yourself: write
+`.worktrees/requests/maintainer/<name>.json` holding exactly `repo`, `branch`, `title` and
+`body`. It pushes that branch from the repo's clone, opens the pull request into `main`, and
+writes `<name>.result`: the URL, or a `refused:` or `failed:` line with the reason.
+
 ## Setting up another repo
 
 `make init REPO=owner/name` runs as whoever is signed in to `gh`, and is safe to run again.
