@@ -271,6 +271,36 @@ def test_a_change_to_a_protected_path_is_blocked_before_any_push(
     assert not api.posted("/pulls")
 
 
+def test_a_path_protected_by_the_repo_on_origin_main_is_blocked_before_any_push(
+    cfg: config.Config, github: Path, claude: Plan, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(dispatch, "claim", lambda api, number, bot: 42)
+    (cfg.clone / "pyproject.toml").write_text('[tool.task-agent]\nprotected = ["Terraform"]\n')
+    run_git(cfg.clone, "commit", "--quiet", "-am", "protect")
+    run_git(cfg.clone, "push", "--quiet", "origin", "HEAD:main")
+    (cfg.clone / "pyproject.toml").write_text("[tool.task-agent]\n")
+    files = {"pyproject.toml": "[tool.task-agent]\n", "terraform/main.tf": "changed\n"}
+    claude({"files": files, "output": [result()]})
+    api = ready_api()
+    assert dispatch.work(FakeApp(api), cfg, issue(7)) == "#7: blocked (nothing was pushed:)"
+    assert "terraform/main.tf" in api.posted("/issues/7/comments")[0]["body"]
+    assert "agent/issue-7" not in run_git(github, "branch", "--list")
+
+
+def test_a_bad_protected_list_on_origin_main_blocks_before_any_session(
+    cfg: config.Config, github: Path, claude: Plan, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(dispatch, "claim", lambda api, number, bot: 42)
+    (cfg.clone / "pyproject.toml").write_text('[tool.task-agent]\nprotected = "terraform"\n')
+    run_git(cfg.clone, "commit", "--quiet", "-am", "protect")
+    run_git(cfg.clone, "push", "--quiet", "origin", "HEAD:main")
+    calls = claude({"files": {"terraform/main.tf": "changed\n"}, "output": [result()]})
+    line = dispatch.work(FakeApp(ready_api()), cfg, issue(7))
+    assert line.startswith("#7: blocked (ValueError: [tool.task-agent] protected must")
+    assert not calls.exists()
+    assert "agent/issue-7" not in run_git(github, "branch", "--list")
+
+
 def test_a_description_that_closes_another_issue_is_blocked_with_a_link_to_the_branch(
     cfg: config.Config, github: Path, claude: Plan, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -822,6 +852,40 @@ def test_a_cancel_stops_a_session_that_ignores_sigterm_in_time(
     assert time.monotonic() - began < dispatch.STOP_SECS + 2 and not thread.is_alive()
     assert isinstance(errors[0], dispatch.Blocked) and str(errors[0]) == "cancelled"
     assert exited(proc.pid)
+
+
+def test_a_cancel_returns_in_time_when_the_group_may_not_be_signalled(
+    cfg: config.Config, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(dispatch, "CANCEL", threading.Event())
+    monkeypatch.setattr(dispatch, "STOP_SECS", 1)
+    errors = list[BaseException]()
+
+    def killpg(pid: int, sig: int) -> None:
+        raise PermissionError
+
+    def run() -> None:
+        try:
+            dispatch.session(["sleep", "30"], cfg, tmp_path)
+        except BaseException as exc:
+            errors.append(exc)
+
+    monkeypatch.setattr(os, "killpg", killpg)
+    thread = threading.Thread(target=run)
+    thread.start()
+    for _ in range(100):
+        if dispatch.SESSIONS:
+            break
+        time.sleep(0.05)
+    (proc,), began = list(dispatch.SESSIONS), time.monotonic()
+    dispatch.cancel()
+    thread.join(dispatch.STOP_SECS + 2)
+    try:
+        assert time.monotonic() - began < dispatch.STOP_SECS + 2 and not thread.is_alive()
+        assert isinstance(errors[0], dispatch.Blocked) and str(errors[0]) == "cancelled"
+    finally:
+        proc.kill()
+        thread.join()
 
 
 def test_cancel_ignores_a_group_it_may_no_longer_signal(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1458,6 +1522,18 @@ def test_a_file_deleted_on_main_that_the_session_did_not_touch_blocks_with_nothi
     line = dispatch.work(FakeApp(pull_api()), cfg, issue(7))
     assert line == "#7: blocked (nothing was pushed: CLAUDE.md is still unmerged)"
     assert "left these files unmerged: CLAUDE.md." in json.loads(calls.read_text())[0][1]
+    assert run_git(github, "rev-parse", "agent/issue-7").strip() == old
+
+
+def test_a_rework_that_touches_a_path_protected_on_origin_main_is_refused(
+    cfg: config.Config, github: Path, claude: Plan, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(dispatch, "claim", lambda api, number, bot: 42)
+    main = {"pyproject.toml": '[tool.task-agent]\nprotected = ["terraform"]\n'}
+    old = pushed_branch(cfg, github, {"a.txt": "branch\n"}, **main)
+    claude({"files": {"terraform/main.tf": "changed\n"}, "output": [result()]})
+    line = dispatch.work(FakeApp(pull_api()), cfg, issue(7))
+    assert line == "#7: blocked (nothing was pushed:)"
     assert run_git(github, "rev-parse", "agent/issue-7").strip() == old
 
 
