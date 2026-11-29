@@ -58,6 +58,17 @@ and logs one line. It files an issue labelled `metrics` and opens the pull reque
 it. Nothing is opened while an earlier `metrics` issue is open, when a repo could not be read,
 or when the table has not changed. `make metrics` alone prints the table.
 
+## The maintainer token
+
+Pull requests written by hand are opened by a second App, `yasabbasi-maintainer`, so the owner
+can approve them. Store its key in the same vault as `maintainer key`, then start the script
+in your own terminal; it reads the key once and keeps it only in memory:
+`uv run python scripts/maintainer_token.py --client-id <id>`. Every 45 minutes (`--every`) it
+writes a fresh installation token for every configured repo to `.worktrees/tokens/maintainer`
+(`--out`), mode 600, e.g. `GH_TOKEN=$(cat .worktrees/tokens/maintainer) gh pr create`. Ctrl-C
+or SIGTERM revokes the token and removes the file. A failed refresh is retried each minute,
+and the file is removed once its token expires.
+
 ## Setting up another repo
 
 `make init REPO=owner/name` runs as whoever is signed in to `gh`, and is safe to run again.
