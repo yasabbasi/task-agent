@@ -147,7 +147,11 @@ closed, and labels a pull request the App didn't write `human-authored`.
 - a $0.01 budget stops a session
 
 Each line reads `pass`, `fail` or `skip`. Platform note: the planted keychain item that a session
-must fail to read is a macOS check, and is skipped on other systems.
+must fail to read is a macOS check, and is skipped on other systems. With `TASK_AGENT_RUNNER`
+set, the session has its own home folder, so these lines read `skip` and the runner's checks
+cover them: list the home folder, read a file in the home folder, write outside the worktree,
+the Read tool on the canary, the Write tool on the stray file, the user-level skill, and any
+probe line that reports `not tested`.
 
 ## Running elsewhere
 
