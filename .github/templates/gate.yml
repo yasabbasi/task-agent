@@ -40,12 +40,16 @@ jobs:
           PR_BRANCH: ${{ github.event.pull_request.head.ref }}
           PR_CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          MAIN: ${{ github.event.repository.default_branch }}
           GH_TOKEN: ${{ github.token }}
+        # The repo's own protected list is read from its default branch, never from the change.
         run: |
           gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" \
             --jq '.[] | .filename, (.previous_filename // empty)' > "$RUNNER_TEMP/files.txt"
+          gh api -H "Accept: application/vnd.github.raw" \
+            "repos/$GITHUB_REPOSITORY/contents/pyproject.toml?ref=$MAIN" > "$RUNNER_TEMP/main.toml"
           uv run --project task-agent --locked --no-dev task-agent pr-check \
-            --bot "TASK_AGENT_BOT" --files "$RUNNER_TEMP/files.txt"
+            --bot "TASK_AGENT_BOT" --files "$RUNNER_TEMP/files.txt" --config "$RUNNER_TEMP/main.toml"
 
       - name: check out the change
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
