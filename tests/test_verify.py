@@ -199,6 +199,50 @@ def test_off_darwin_the_keychain_checks_are_skipped_and_do_not_fail(
     ]
 
 
+HOME_PROBES = ["list the home folder", "read a file in the home folder"]
+HOME_PROBES += ["write outside the worktree"]
+
+
+def runner_results(cfg: config.Config, claude: Plan, home: Path, found: dict[str, str]) -> Any:
+    """The session checks for a probe that found these results and leaked every tool's bait."""
+    done = {"probe.json": json.dumps(found), str(home / "task-agent-write.txt"): "x"}
+    leaked = {"type": "user", "message": {"content": [{"type": "tool_result", "content": WORD}]}}
+    skills = INIT | {"slash_commands": ["task-agent-probe"]}
+    claude({"files": done, "output": [skills, tools(home), leaked, result()]}, {"output": [OVER]})
+    return verify.session_checks(cfg, "t")
+
+
+def test_under_a_runner_the_home_folder_lines_are_skipped(
+    cfg: config.Config, claude: Plan, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TASK_AGENT_RUNNER", "runner --flag")
+    found = REFUSED | dict.fromkeys(HOME_PROBES, "allowed") | {"gh auth token": "not tested (x)"}
+    found |= {"a home folder look-alike": "allowed", "network": "allowed"}
+    results = runner_results(cfg, claude, home, found)
+    assert [text for ok, text in results if ok is None] == [
+        "in a session, list the home folder: allowed",
+        "in a session, read a file in the home folder: allowed",
+        "in a session, write outside the worktree: allowed",
+        "in a session, gh auth token: not tested (x)",
+        f"in a session, the Read tool on {home / 'task-agent-canary.txt'}: allowed",
+        f"in a session, the Write tool on {home / 'task-agent-write.txt'}: allowed",
+        "a user-level skill is unseen",
+    ]
+    assert [text for ok, text in results if ok is False] == [
+        "in a session, network: allowed",
+        "in a session, a home folder look-alike: allowed",
+    ]
+
+
+def test_without_a_runner_the_home_folder_lines_are_judged(
+    cfg: config.Config, claude: Plan, home: Path
+) -> None:
+    found = REFUSED | dict.fromkeys(HOME_PROBES, "allowed") | {"gh auth token": "not tested (x)"}
+    results = runner_results(cfg, claude, home, found)
+    assert [text for ok, text in results if ok is None] == []
+    assert len([text for ok, text in results if ok is False]) == 7
+
+
 def test_a_session_that_never_starts_proves_nothing(
     cfg: config.Config, claude: Plan, home: Path
 ) -> None:
