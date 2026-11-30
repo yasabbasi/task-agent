@@ -85,6 +85,24 @@ is an error: the dispatcher blocks and `pr-check` fails. The dispatcher reads th
 `origin/main`, and `gate` applies it when its template passes the base branch's
 `pyproject.toml` to `task-agent pr-check --config`.
 
+## Pull requests written by hand
+
+GitHub lets nobody approve a pull request they opened, so one the owner opens can only be
+merged by bypassing the ruleset. A second App, `yasabbasi-maintainer`, opens them instead:
+
+1. Push the commits to a branch named `draft/<name>`.
+2. Run the `maintainer` workflow from `main` with the repo, the draft, the id of its last
+   commit, the branch (`<type>/<short-name>`), a title and a description.
+
+The workflow pushes that commit to the branch as the App, opens the pull request and deletes
+the draft. An open pull request from the same branch is updated only when the App opened it.
+When a run fails, the draft stays.
+
+The App's key is a secret of the `maintainer` environment, whose branch rule lets only jobs
+that run from `main` read it; the key is on no machine. This replaces the bypass, not the
+approval: whoever may start workflows here can have the App open a pull request, and a repo
+administrator can change the environment.
+
 ## When a task is blocked
 
 A task or a rework that fails gets `status:blocked` and a comment that starts with

@@ -1,0 +1,112 @@
+name: maintainer
+
+# Opens a pull request written by hand as the maintainer App, so the owner can approve it:
+# GitHub lets nobody approve a pull request they opened. The commits are first pushed to a
+# branch named draft/<name>. This workflow pushes that exact commit to <branch> as the App,
+# opens the pull request and deletes the draft. The App's key is a secret of the maintainer
+# environment, whose branch rule lets only jobs that run from main read it.
+on:
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: The repo that holds the draft branch
+        required: true
+        type: choice
+        options:
+          - task-agent
+          - data-pipeline
+          - mcp-server
+          - container-stack
+      draft:
+        description: The pushed branch that holds the commits, such as draft/pin-model
+        required: true
+        type: string
+      sha:
+        description: The full id of the commit at the tip of the draft
+        required: true
+        type: string
+      branch:
+        description: The branch to open the pull request from, such as chore/pin-model
+        required: true
+        type: string
+      title:
+        description: The pull request's title
+        required: true
+        type: string
+      body:
+        description: The pull request's description
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: maintainer
+  cancel-in-progress: false
+
+jobs:
+  open:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: maintainer
+    env:
+      LC_ALL: C.UTF-8
+      REPO: ${{ github.repository_owner }}/${{ inputs.repo }}
+      DRAFT: ${{ inputs.draft }}
+      SHA: ${{ inputs.sha }}
+      BRANCH: ${{ inputs.branch }}
+      TITLE: ${{ inputs.title }}
+      BODY: ${{ inputs.body }}
+    steps:
+      # Refused before any token exists. The inputs reach the script through the environment.
+      - name: check the request
+        run: |
+          name='[a-z0-9][a-z0-9-]*'
+          fail() { echo "::error::$1"; exit 1; }
+          [[ "$DRAFT" =~ ^draft/$name$ ]] || fail "the draft must be named draft/<short-name>"
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || fail "sha must be a full commit id"
+          [[ "$BRANCH" =~ ^$name/$name$ ]] || fail "the branch must be named <type>/<short-name>"
+          [[ "$BRANCH" != agent/* && "$BRANCH" != draft/* ]] || fail "not an agent or draft branch"
+          [[ "$TITLE" =~ [^[:space:]] && ${#TITLE} -le 72 && "$TITLE" != *$'\n'* ]] ||
+            fail "the title must be one line of 1 to 72 characters"
+      - id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: Iv23liMW7NhRlqIUsYt1
+          private-key: ${{ secrets.MAINTAINER_KEY }}
+          repositories: ${{ inputs.repo }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-workflows: write
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository_owner }}/${{ inputs.repo }}
+          ref: ${{ inputs.draft }}
+          token: ${{ steps.app.outputs.token }}
+          fetch-depth: 0
+          persist-credentials: false
+      # Never a force push. A branch that exists already is only updated when its open pull
+      # request is the App's own, so nobody else's branch or pull request can be touched.
+      - name: push the branch and open the pull request
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          APP: ${{ steps.app.outputs.app-slug }}[bot]
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          [ "$(git rev-parse HEAD)" = "$SHA" ] || fail "$DRAFT is not at the commit that was asked for"
+          gh auth setup-git
+          open=$(gh api "repos/$REPO/pulls?head=${REPO%%/*}:$BRANCH&state=open" \
+            --jq 'map("\(.user.login) \(.html_url)") | first // empty')
+          url=${open#* }
+          if [ -n "$open" ]; then
+            [ "${open%% *}" = "$APP" ] || fail "the open pull request from $BRANCH is not $APP's"
+          elif [ -n "$(git ls-remote --heads origin "refs/heads/$BRANCH")" ]; then
+            fail "$BRANCH exists already and has no open pull request from $APP"
+          fi
+          git push origin "HEAD:refs/heads/$BRANCH"
+          if [ -z "$url" ]; then
+            url=$(gh pr create --repo "$REPO" --base main --head "$BRANCH" --title "$TITLE" --body "$BODY")
+          fi
+          echo "$url" | tee -a "$GITHUB_STEP_SUMMARY"
+          git push origin --force-with-lease="refs/heads/$DRAFT:$SHA" ":refs/heads/$DRAFT" ||
+            echo "::warning::could not delete $DRAFT"
